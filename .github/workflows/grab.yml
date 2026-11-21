@@ -1,0 +1,74 @@
+name: grab-oracle-a1
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 */6 * * *'
+
+concurrency:
+  group: grab-oracle-a1
+  cancel-in-progress: false
+
+jobs:
+  grab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - name: Install oci-arm-catcher
+        run: |
+          curl -sL https://github.com/deeplabua/oci-arm-catcher/releases/download/v0.1.11/oci-arm-catcher-x86_64-unknown-linux-gnu.tar.xz -o catcher.tar.xz
+          tar -xJf catcher.tar.xz
+          find . -name 'oci-arm-catcher' -type f -exec mv {} ./oci-arm-catcher \;
+          chmod +x ./oci-arm-catcher
+          ./oci-arm-catcher --version
+
+      - name: Write OCI config
+        env:
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+        run: |
+          mkdir -p ~/.oci
+          printf '%s' "$OCI_PRIVATE_KEY" > ~/.oci/key.pem
+          chmod 600 ~/.oci/key.pem
+          cat > ~/.oci/config <<EOF
+          [DEFAULT]
+          user=$OCI_USER_OCID
+          fingerprint=$OCI_FINGERPRINT
+          tenancy=$OCI_TENANCY_OCID
+          region=$OCI_REGION
+          key_file=$HOME/.oci/key.pem
+          EOF
+
+      - name: Write catcher .env
+        env:
+          COMPARTMENT_ID: ${{ secrets.OCI_COMPARTMENT_ID }}
+          SUBNET_ID: ${{ secrets.OCI_SUBNET_ID }}
+          IMAGE_ID: ${{ secrets.OCI_IMAGE_ID }}
+          AVAILABILITY_DOMAIN: ${{ secrets.OCI_AD }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+        run: |
+          printf '%s' "$SSH_PUBLIC_KEY" > ~/ssh.pub
+          cat > .env <<EOF
+          COMPARTMENT_ID=$COMPARTMENT_ID
+          AVAILABILITY_DOMAIN=$AVAILABILITY_DOMAIN
+          SUBNET_ID=$SUBNET_ID
+          IMAGE_ID=$IMAGE_ID
+          SSH_KEY_FILE=$HOME/ssh.pub
+          OCPUS=2
+          MEMORY_GB=12
+          DISPLAY_NAME=instance-easel-01
+          RETRY_INTERVAL=300
+          EOF
+
+      - name: Check OCI auth (read-only)
+        env:
+          OCI_ARM_CATCHER_NO_UPDATE_CHECK: "1"
+        run: ./oci-arm-catcher check
+
+      - name: Run catcher
+        env:
+          OCI_ARM_CATCHER_NO_UPDATE_CHECK: "1"
+        run: ./oci-arm-catcher
